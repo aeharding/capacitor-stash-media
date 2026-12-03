@@ -98,6 +98,28 @@ class StashMedia {
         }
     }
 
+    private func topPresentingViewController() -> UIViewController? {
+        let allScenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let appScenes = allScenes.filter { $0.session.role == .windowApplication }
+        let candidates = appScenes.isEmpty ? allScenes : appScenes
+        let activeScene = candidates.first(where: { $0.activationState == .foregroundActive })
+            ?? candidates.first(where: { $0.activationState == .foregroundInactive })
+            ?? candidates.first
+        let window = activeScene?.keyWindow
+            ?? activeScene?.windows.first(where: { !$0.isHidden && $0.windowLevel == .normal })
+            ?? activeScene?.windows.first
+
+        guard var topController = window?.rootViewController else {
+            return nil
+        }
+
+        while let presented = topController.presentedViewController, !presented.isBeingDismissed {
+            topController = presented
+        }
+
+        return topController
+    }
+
     private func shareImageData(_ data: Data, mimeType: String, title: String, completion: @escaping (Bool, String) -> Void) {
         // Convert AVIF to JPEG for better Messages compatibility
         let processedData: Data
@@ -121,7 +143,7 @@ class StashMedia {
             DispatchQueue.main.async {
                 let activityController = UIActivityViewController(activityItems: [temporaryFileURL], applicationActivities: nil)
 
-                if let rootViewController = UIApplication.shared.windows.first?.rootViewController {
+                if let presenter = self.topPresentingViewController() {
                     activityController.completionWithItemsHandler = { activityType, completed, _, _ in
                         // Delete the temporary file after sharing is complete
                         do {
@@ -131,11 +153,16 @@ class StashMedia {
                         }
                     }
 
-                    activityController.popoverPresentationController?.sourceView = rootViewController.view
-                    rootViewController.present(activityController, animated: true, completion: nil)
+                    if let popover = activityController.popoverPresentationController {
+                        popover.sourceView = presenter.view
+                        popover.sourceRect = CGRect(x: presenter.view.bounds.midX, y: presenter.view.bounds.midY, width: 0, height: 0)
+                        popover.permittedArrowDirections = []
+                    }
+                    presenter.present(activityController, animated: true, completion: nil)
 
                     completion(true, "Image shared successfully")
                 } else {
+                    try? FileManager.default.removeItem(at: temporaryFileURL)
                     completion(false, "Unable to present share dialog")
                 }
             }
